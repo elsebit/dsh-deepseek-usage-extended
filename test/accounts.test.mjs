@@ -33,6 +33,7 @@ test('能力表覆盖三类 provider', () => {
   assert.equal(accountCapabilityOf('anthropic').kind, 'oauth');
   assert.equal(accountCapabilityOf('openai-codex').kind, 'oauth');
   assert.equal(accountCapabilityOf('google').kind, 'none');
+  assert.equal(accountCapabilityOf('google').displayName, 'Google', '文案里要用可读的名字而不是小写路由 id');
   assert.equal(accountCapabilityOf('azure').reason, 'cloudAuthOnly');
   assert.equal(accountCapabilityOf('github-copilot').reason, 'oauthOnly');
   // 未登记的 provider：无法判断，不是"不支持"。

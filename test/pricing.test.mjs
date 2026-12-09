@@ -158,6 +158,21 @@ test('非 DeepSeek provider：命中按量计费表才计价，币种跟表走�
   assert.equal(minimaxCn.input, 1);
 });
 
+test('Google 官方单价：账户接口不存在，但当前模型的单价照常取表', () => {
+  const carbon = unitAt('gemini-4-carbon', at(PEAK), 'google');
+  assert.equal(carbon.known, true, 'Google 官方模型应有单价快照');
+  assert.equal(carbon.currency, 'USD');
+  assert.equal(carbon.input, 4, 'gemini-4-carbon 自 2026-12-01 起为 $4/1M');
+  assert.equal(carbon.cacheRead, 0.2);
+  assert.equal(carbon.output, 20);
+  assert.equal(carbon.window, null, 'Gemini 不分时段');
+  assert.equal(carbon.next, null);
+
+  // 表外模型与 Vertex 路由不猜价：两者都按"不知道"处理。
+  assert.equal(unitAt('gemini-9-pro', at(PEAK), 'google').known, false);
+  assert.equal(unitAt('gemini-4-carbon', at(PEAK), 'google-vertex').known, false);
+});
+
 test('价格表外的模型与 provider 不猜价格', () => {
   assert.equal(unitAt('glm-9', at(PEAK), 'zai').known, false);
   assert.equal(unitAt('glm-4.6', at(PEAK), 'unknown-provider').known, false);

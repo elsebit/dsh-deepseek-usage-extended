@@ -75,6 +75,14 @@ To roll back, disable this extension and re-enable the original plugin. Existing
 
 The card follows the selected model and preserves upstream balance readers, subscription windows, pricing and refresh behavior. Configure API keys using DSH's Models page. Claude Code and Codex subscription usage require the appropriate OAuth credentials, not a relay API key. See the [upstream documentation](https://github.com/dougen/dsh-deepseek-usage#readme) for inherited provider behavior. The included localized upstream documentation is retained for reference; use the installation instructions above for this distribution.
 
+### Google (Gemini)
+
+A `google` route is shown with the official unit prices of the selected model and one line explaining why there is no balance reading: Google publishes no balance or usage query for a Gemini API key. Spend, remaining prepay credits and monthly usage are only visible in AI Studio or Cloud Console; the API itself only reports exhaustion, as HTTP 402/429.
+
+This distribution therefore does not display a month-to-date amount, and does not estimate one from local traffic. A price row appears when the model has a snapshot in `lib/pricing.js` (for example `gemini-4-carbon` at USD 4 / 0.20 / 20 per million tokens), so the card still answers what the current model costs. Model ids outside the snapshot show the explanation alone.
+
+The card previously said "this plugin does not support google" and offered a provider mapping. A mapping cannot help here: it would show another provider's balance against a Google route. The mapping suggestion is now limited to routes this plugin genuinely does not recognize, and the collapsed sidebar shows a neutral dot instead of an error.
+
 ## Development and releases
 
 Node.js 24 or later is required for the tests. Run `npm test`. Tests use synthetic inputs and do not require real API keys. A version tag matching package.json triggers GitHub Actions to test, pack and publish a GitHub Release with a SHA256 checksum. This does not guarantee market approval or automatic client upgrades.

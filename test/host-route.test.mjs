@@ -637,18 +637,23 @@ test('订阅制路由上的非 DeepSeek 模型：不虚构峰谷时段', async (
   assert.equal(res.body.next.at, null);
 });
 
-test('provider 没有可查接口时卡片置空并说明原因，不显示任何数字', async () => {
+test('没有账户接口的官方提供商（Google）只说明原因并保留单价，不给映射暗示', async () => {
   resetFetch();
-  const { ctx, routes } = makeCtx({ provider: 'google' });
+  // Google 没有按 API Key 查询余额或用量 的公开接口；卡片不能报"插件不支持"，
+  // 也不能编造读数，但当前模型的官方单价是能确定显示的。
+  const { ctx, routes } = makeCtx({ provider: 'google', model: 'gemini-4-carbon' });
   apply(ctx);
   const res = await call(routes.get('/api/deepseek-usage-extended'), makeReq({ host: '127.0.0.1:64452' }));
   assert.equal(res.body.provider.kind, 'none');
   assert.equal(res.body.provider.reason, 'cloudAuthOnly');
+  assert.equal(res.body.provider.displayName, 'Google');
   assert.equal(res.body.balance.total, null);
   assert.equal(res.body.usage, null);
-  assert.equal(res.body.errors.length, 1);
-  // 未在目录里声明时显示名就是路由 id 本身，所以是 `google` 而不是 `Google`。
-  assert.match(res.body.errors[0], /当前插件不支持 google/);
+  assert.deepEqual(res.body.errors, ['Google 官方 API 不提供余额或用量查询']);
+  assert.equal(res.body.tier.known, true, '官方单价仍然可查');
+  assert.equal(res.body.tier.currency, 'USD');
+  assert.equal(res.body.tier.input, 4);
+  assert.equal(res.body.tier.output, 20);
   assert.equal(upstreamCalls.length, 0, '不可查的 provider 不该打任何上游');
 });
 

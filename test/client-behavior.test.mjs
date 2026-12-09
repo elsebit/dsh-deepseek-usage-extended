@@ -284,6 +284,22 @@ const unsupportedResponse = () => ({
   }),
 });
 
+/** 已登记但没有账户接口的 provider（Google）：说明原因，单价仍可查。 */
+const noAccountApiResponse = () => ({
+  ok: true,
+  status: 200,
+  json: async () => ({
+    ok: true,
+    provider: { id: 'google', displayName: 'Google', kind: 'none', reason: 'cloudAuthOnly' },
+    balance: { isAvailable: null, total: null, currency: null },
+    usage: null,
+    tier: { input: 4, cacheRead: 0.2, output: 20, known: true, currency: 'USD', window: null },
+    next: { peak: false, at: null, ms: 0 },
+    peak: false,
+    errors: ['Google 官方 API 不提供余额或用量查询'],
+  }),
+});
+
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 /** 可控 fetch：把请求挂起，测试自己决定何时、以什么结果返回。 */
@@ -755,6 +771,46 @@ test('不可查的 provider：英文界面按钮文案为 Set up mapping', async
   const out = renderCard(Comp, runtime).out;
   const button = nodesOf(out).find((n) => n.type === 'button' && (n.children ?? []).join('') === 'Set up mapping');
   assert.ok(button, `英文按钮文案不对，实际 ${textOf(out)}`);
+});
+
+test('没有账户接口的官方提供商：说明原因并显示已知单价，不给「去映射」', async () => {
+  const opened = [];
+  const { usage } = makePendingFetch();
+  const runtime = makeRuntime();
+  const Comp = loadClient(runtime, 'zh', settingsShellServices(opened));
+  renderCard(Comp, runtime);
+  usage()[0].resolve(noAccountApiResponse());
+  await flush();
+
+  const out = renderCard(Comp, runtime).out;
+  const text = textOf(out);
+  assert.ok(text.includes('Google 官方 API 不提供余额或用量查询'), `应说明原因，实际 ${text}`);
+  assert.ok(text.includes('4') && text.includes('0.2') && text.includes('20'), `应显示单价，实际 ${text}`);
+  const row = nodesOf(out).find((n) => n.props && typeof n.props.title === 'string' && n.props.title.includes('每百万 token 价格'));
+  assert.ok(row, '单价行应带悬浮说明');
+  assert.ok(row.props.title.includes('美元'), `币种应跟随价格表（USD），实际 ${row.props.title}`);
+  assert.ok(
+    !nodesOf(out).some((n) => n.type === 'button'),
+    '不该给映射入口：Google 这类的余额不在任何可映射的提供商里',
+  );
+  assert.deepEqual(opened, [], '没有按钮就不该打开设置页');
+});
+
+test('折叠态下没有账户接口的官方提供商：灰点说明「官方没有这个接口」', async () => {
+  const { usage } = makePendingFetch();
+  const runtime = makeRuntime();
+  const Comp = loadClient(runtime, 'zh');
+  renderCard(Comp, runtime, { wide: false });
+  usage()[0].resolve(noAccountApiResponse());
+  await flush();
+
+  const out = renderCard(Comp, runtime, { wide: false }).out;
+  const dot = nodesOf(out).find(isDotNode);
+  assert.ok(dot, '折叠态应渲染指示灯位置');
+  assert.ok(
+    String(out.props.title).includes('不提供余额或用量查询'),
+    `折叠态说明应区分"官方没有接口"，实际 ${out.props.title}`,
+  );
 });
 
 test('折叠态下不可查且无错误时整块不渲染', async () => {
