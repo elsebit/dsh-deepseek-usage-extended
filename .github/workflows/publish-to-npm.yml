@@ -1,6 +1,11 @@
 name: Release
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (must match the package.json version)
+        required: true
+        type: string
   push:
     tags: ['v*']
 permissions:
@@ -10,14 +15,18 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
       - run: npm test
       - name: Verify version
-        run: node -e 'if (process.env.GITHUB_REF_NAME !== "v" + JSON.parse(require("fs").readFileSync("package.json")).version) process.exit(1)'
+        run: node -e 'if (process.env.RELEASE_TAG !== "v" + JSON.parse(require("fs").readFileSync("package.json")).version) process.exit(1)'
       - name: Build archive
         run: |
           npm pack --ignore-scripts --pack-destination /tmp
@@ -26,4 +35,4 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dsh-deepseek-usage-extended.tgz SHA256SUMS.txt --verify-tag --title "$GITHUB_REF_NAME" --notes 'Adds DSH 0.3.x compatibility and synchronizes upstream v0.23.0: MiMo balance and Token Plan usage, Z.ai Coding Plan quotas, streamed token request handling, and credential and subscription-gauge fixes. Retains IKunCode balance support and relay price display. Includes a prebuilt package and SHA256 checksum.'
+        run: gh release create "$RELEASE_TAG" dsh-deepseek-usage-extended.tgz SHA256SUMS.txt --verify-tag --title "$RELEASE_TAG" --notes 'Adds DSH 0.3.x compatibility and synchronizes upstream v0.23.0 with MiMo balance and Token Plan usage, Z.ai Coding Plan quotas, streamed token request handling, and credential and subscription-gauge fixes. Retains IKunCode balance support and relay price display. Includes a prebuilt package and SHA256 checksum.'
