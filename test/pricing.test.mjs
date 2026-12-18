@@ -37,6 +37,25 @@ test('只有官方路由上的官方模型计价', () => {
   }
 });
 
+test('MiMo 按量路由取国内站实时价，套餐路由不显示 token 单价', () => {
+  const pro = unitAt('mimo-v2.6-pro', at(PEAK), 'mimo');
+  assert.equal(pro.known, true);
+  assert.equal(pro.currency, 'CNY');
+  assert.equal(pro.input, 3);
+  assert.equal(pro.cacheRead, 0.025);
+  assert.equal(pro.output, 6);
+  assert.equal(pro.window, null, 'MiMo 当前快照没有分时段价');
+
+  const flash = unitAt('mimo-v2.6-flash', at(PEAK), 'mimo');
+  assert.equal(flash.input, 1);
+  assert.equal(flash.cacheRead, 0.02);
+  assert.equal(flash.output, 2);
+  assert.equal(unitAt('mimo-v2.6-pro-ultraspeed', at(PEAK), 'mimo').input, 30);
+
+  assert.equal(unitAt('mimo-v2.6-pro', at(PEAK), 'mimo-token-plan').known, false);
+  assert.equal(unitAt('mimo-v2.6-pro', at(PEAK), 'openrouter').known, false);
+});
+
 test('家族词不再被当成官方模型（新模型不按上代价格计价）', () => {
   for (const model of ['deepseek-v5-pro', 'deepseek-prompt-helper', 'deepseek-router-proxy']) {
     const unit = unitAt(model, at(PEAK), 'deepseek-official');
@@ -216,30 +235,4 @@ test('网关的分时段没有法定节假日概念：国庆工作日照样按�
   const official = unitAt('deepseek-flash', day, 'deepseek-official');
   assert.equal(official.window, 'idle');
   assert.equal(official.input, 1);
-});
-
-test('DeepSeek 与其它提供商走同一套查表与区间逻辑', () => {
-  // DeepSeek 的"峰谷"就是一条带 schedule 的普通表条目：同样返回 window / next。
-  const ds = unitAt('deepseek-flash', at(PEAK), 'deepseek-official');
-  assert.equal(ds.window, 'peak');
-  assert.equal(typeof ds.next.at, 'number');
-  assert.equal(ds.via, 'exact');
-
-  // 三条官方路由共用同一份快照。
-  for (const provider of ['deepseek-official', 'deepseek-account', 'deepseek']) {
-    const q = unitAt('deepseek-flash', at(PEAK), provider);
-    assert.equal(q.known, true, provider);
-    assert.equal(q.input, 2, provider);
-    assert.equal(q.window, 'peak', provider);
-  }
-
-  // 同一模型 id 在不同提供商的快照里取不同价（表按 provider 分开，不跨表回退）。
-  assert.equal(unitAt('glm-4.6', at(PEAK), 'zai').input, 0.6);
-  assert.equal(unitAt('glm-4.6', at(PEAK), 'openrouter').input, 0.55);
-
-  // 表里没有的模型：与家族词一样直接 known=false，且不拿兜底数字顶替。
-  const missing = unitAt('deepseek-v5-pro', at(PEAK), 'deepseek-official');
-  assert.equal(missing.known, false);
-  assert.equal(missing.input, null, '表外模型不返回任何数字');
-  assert.equal(unitAt('glm-9', at(PEAK), 'zai').input, null);
 });

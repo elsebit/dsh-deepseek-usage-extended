@@ -2,7 +2,9 @@
 // `@deepseek-ai/dsh-credentials` 不在本地安装，用 loader 钩子给它一个桩。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { registerHooks } from 'node:module';
+import { Readable } from 'node:stream';
 
 const CREDENTIALS_STUB = `
 export function credentialRef(name) { return { kind: 'credential-ref', name }; }
@@ -145,24 +147,26 @@ function makeReq(headers = {}, url = '/api/deepseek-usage-extended?lang=zh', met
 }
 
 /**
- * 造一个 POST /token 请求。宿主的 readBoundedText 需要 Response 形态
- * （headers.get + text），所以用真的 Response 提供这两样，再补上
- * req 的 method / url / headers。
+ * 造一个 POST /token 请求：正文是只读流、headers 是普通对象——与宿主交来的
+ * Node IncomingMessage 同形。不能再用 Response 形态的替身：那会把"按 Fetch 读法
+ * 读取 Node 请求"这个 bug 盖住（issue #7）。
+ *
+ * `chunked` 模拟分块传输：不声明 Content-Length，正文分两块到达。
  */
-function makePost(payload, headers = {}) {
-  const text = JSON.stringify(payload);
-  const response = new Response(text, { headers: { 'content-type': 'application/json', ...headers } });
-  return {
-    method: 'POST',
-    url: '/api/deepseek-usage-extended/token',
-    headers: {
-      host: '127.0.0.1:64452',
-      'content-type': 'application/json',
-      ...headers,
-      get: (name) => response.headers.get(name),
-    },
-    text: async () => text,
+function makePost(payload, { chunked = false } = {}) {
+  const text = typeof payload === 'string' ? payload : JSON.stringify(payload);
+  const body = Buffer.from(text, 'utf8');
+  const half = Math.ceil(body.length / 2);
+  const chunks = chunked ? [body.subarray(0, half), body.subarray(half)] : [body];
+  const req = Readable.from(chunks, { objectMode: false });
+  req.method = 'POST';
+  req.url = '/api/deepseek-usage-extended/token';
+  req.headers = {
+    host: '127.0.0.1:64452',
+    'content-type': 'application/json',
+    ...(chunked ? {} : { 'content-length': String(body.length) }),
   };
+  return req;
 }
 
 function makeRes() {
@@ -181,6 +185,24 @@ async function call(route, req) {
   await route.handler(req, res);
   return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : undefined };
 }
+
+/**
+ * DSH 0.2.2-rc.2 起 WebServer 路由默认 auth: "required"：不显式声明，
+ * 无认证提供者的组合会 503、本机脚本会 401。四条路由都要自己写死 anonymous。
+ */
+test('每条路由都显式声明匿名准入', () => {
+  const { ctx, routes } = makeCtx();
+  apply(ctx);
+  assert.deepEqual([...routes.keys()].sort(), [
+    '/api/deepseek-usage-extended',
+    '/api/deepseek-usage-extended/accounts',
+    '/api/deepseek-usage-extended/holidays',
+    '/api/deepseek-usage-extended/token',
+  ]);
+  for (const [path, route] of routes) {
+    assert.equal(route.auth, 'anonymous', `${path} 必须显式声明 auth: anonymous`);
+  }
+});
 
 test('非 GET 方法被拒绝', async () => {
   const { ctx, routes } = makeCtx();
@@ -282,6 +304,57 @@ test('DeepSeek 账号路由未登录时给出可行动的文案', async () => {
   assert.equal(res.body.balance.total, null, '没有余额时是 null，不是 0');
 });
 
+test('api-key 路由无 Key 但有账号 grant 时回退到账号余额（fresh profile）', async () => {
+  const seen = [];
+  globalThis.fetch = async (url, init) => {
+    seen.push({ url: String(url), headers: init?.headers ?? {} });
+    return defaultFetch(url, init);
+  };
+  try {
+    // 只有 grant、没有 API Key：默认模型落在 deepseek-official（issue #6 场景）。
+    const { ctx, routes } = makeCtx({ provider: 'deepseek-official', key: '', grant: 'grant-fallback-1' });
+    apply(ctx);
+    const res = await call(routes.get('/api/deepseek-usage-extended'), makeReq({ host: '127.0.0.1:64452' }));
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.errors, []);
+    assert.equal(res.body.balance.total, 12.34);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].url, 'https://api.deepseek.com/user/balance', 'grant 只发往官方源');
+    assert.equal(seen[0].headers['x-dsh-auth-token'], 'grant-fallback-1');
+    assert.equal(seen[0].headers.Authorization, undefined, '不得把 grant 当 Bearer 发送');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('api-key 路由既无 Key 也无 grant 时仍报未配置 DEEPSEEK_API_KEY', async () => {
+  const { ctx, routes } = makeCtx({ provider: 'deepseek-official', key: '' });
+  apply(ctx);
+  const res = await call(routes.get('/api/deepseek-usage-extended'), makeReq({ host: '127.0.0.1:64452' }, '/api/deepseek-usage-extended?lang=en'));
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.errors, ['DEEPSEEK_API_KEY is not configured']);
+  assert.equal(res.body.balance.total, null);
+});
+
+test('api-key 路由 Key 形状非法时不回退到账号 grant', async () => {
+  const seen = [];
+  globalThis.fetch = async (url, init) => {
+    seen.push(String(url));
+    return defaultFetch(url, init);
+  };
+  try {
+    // key 含空格 → isUsableKey 判为 unusable，不应被账号余额掩盖。
+    const { ctx, routes } = makeCtx({ provider: 'deepseek-official', key: 'bad key', grant: 'grant-fallback-2' });
+    apply(ctx);
+    const res = await call(routes.get('/api/deepseek-usage-extended'), makeReq({ host: '127.0.0.1:64452' }, '/api/deepseek-usage-extended?lang=en'));
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.errors, ['DEEPSEEK_API_KEY contains invalid characters']);
+    assert.equal(seen.length, 0, '不应打上游');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('api-key 路由仍按 Bearer 发送（回归）', async () => {
   const seen = [];
   globalThis.fetch = async (url, init) => {
@@ -322,6 +395,28 @@ test('账号路由不受 DEEPSEEK_BASE_URL 影响：grant 只发往官方源', a
     globalThis.fetch = previousFetch;
     if (previousBase === undefined) delete process.env.DEEPSEEK_BASE_URL;
     else process.env.DEEPSEEK_BASE_URL = previousBase;
+  }
+});
+
+test('多币种余额：侧栏取到有余额的 CNY，而非第一位的空 USD', async () => {
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    is_available: true,
+    balance_infos: [
+      { currency: 'USD', total_balance: '0.00', granted_balance: '0.00', topped_up_balance: '0.00' },
+      { currency: 'CNY', total_balance: '58.74', granted_balance: '0.00', topped_up_balance: '58.74' },
+    ],
+  }), { status: 200, headers: { 'content-type': 'application/json' } });
+  try {
+    const { ctx, routes } = makeCtx({ provider: 'deepseek-official', key: 'sk-multi-wallet' });
+    apply(ctx);
+    const res = await call(routes.get('/api/deepseek-usage-extended'), makeReq({ host: '127.0.0.1:64452' }));
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.errors, []);
+    assert.equal(res.body.balance.total, 58.74);
+    assert.equal(res.body.balance.currency, 'CNY');
+  } finally {
+    globalThis.fetch = previousFetch;
   }
 });
 
@@ -906,6 +1001,140 @@ test('/token：只接受本机 POST 与白名单内的 provider', async () => {
   assert.ok(!JSON.stringify(badKey.body).includes('sk-ant'), '拒绝响应里不得出现令牌');
 });
 
+// ---- /token 入站正文（issue #7）-------------------------------------------
+
+/** 生成指定字节数（UTF-8）的合法 /token 请求正文。 */
+function tokenBodyOfSize(bytes) {
+  const prefix = '{"provider":"anthropic","token":"';
+  const suffix = '"}';
+  const fill = bytes - Buffer.byteLength(prefix) - Buffer.byteLength(suffix);
+  return `${prefix}${'x'.repeat(fill)}${suffix}`;
+}
+
+test('/token：恰好 8 KiB 的正文可以保存，超一字节返回 413', async () => {
+  const stored = {};
+  const { ctx, routes } = makeCtx({ provider: 'anthropic', refs: {} });
+  ctx.credentials.set = async (ref, value) => { stored[ref.name] = value; };
+  ctx.credentials.unset = async (ref) => { delete stored[ref.name]; };
+  apply(ctx);
+  const route = routes.get('/api/deepseek-usage-extended/token');
+
+  const atLimit = tokenBodyOfSize(8 * 1024);
+  assert.equal(Buffer.byteLength(atLimit, 'utf8'), 8 * 1024);
+  const ok = await call(route, makePost(atLimit));
+  assert.equal(ok.status, 200, '恰好 8 KiB 不是超限');
+  assert.equal(ok.body.configured, true);
+  const saved = JSON.parse(atLimit).token;
+  assert.equal(stored.DSH_USAGE_CLAUDE_OAUTH_TOKEN, saved);
+
+  const overLimit = tokenBodyOfSize(8 * 1024 + 1);
+  const declared = await call(route, makePost(overLimit));
+  assert.equal(declared.status, 413);
+  assert.equal(declared.body.error, 'payload');
+  assert.ok(!JSON.stringify(declared.body).includes('xxxxx'), '413 响应不得回显请求正文');
+  assert.equal(stored.DSH_USAGE_CLAUDE_OAUTH_TOKEN, saved, '超限请求不得改动凭据');
+
+  // 分块传输没有 Content-Length：只能按实际收到的字节判断。
+  const chunked = await call(route, makePost(overLimit, { chunked: true }));
+  assert.equal(chunked.status, 413);
+  assert.equal(chunked.body.error, 'payload');
+  assert.equal(stored.DSH_USAGE_CLAUDE_OAUTH_TOKEN, saved, '超限请求不得改动凭据');
+});
+
+test('/token：无效 JSON 返回 400，正文读取失败也返回 400 而不是 413', async () => {
+  const { ctx, routes } = makeCtx({ provider: 'anthropic', refs: {} });
+  const warnings = [];
+  ctx.logger = { warn: (line) => warnings.push(String(line)) };
+  apply(ctx);
+  const route = routes.get('/api/deepseek-usage-extended/token');
+
+  const invalid = await call(route, makePost('{"provider":'));
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.body.error, 'payload');
+
+  // 流在读完前出错（模拟客户端中途断开）：不是超限，不能报 413。
+  const broken = new Readable({ read() { this.destroy(new Error('socket hang up')); } });
+  broken.method = 'POST';
+  broken.url = '/api/deepseek-usage-extended/token';
+  broken.headers = { host: '127.0.0.1:64452', 'content-type': 'application/json' };
+  const failed = await call(route, broken);
+  assert.equal(failed.status, 400);
+  assert.equal(failed.body.error, 'payload');
+  assert.ok(!warnings.join('\n').includes('socket hang up'), '日志里不得出现异常原文');
+});
+
+/** 起一个真的 HTTP 服务把 /token 路由接上去：req 是真的 IncomingMessage。 */
+async function withTokenServer(routes, fn) {
+  const route = routes.get('/api/deepseek-usage-extended/token');
+  const server = http.createServer((req, res) => { void route.handler(req, res); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  try {
+    return await fn(port);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+/** 向真实服务 POST 一次；`chunked` 时不声明 Content-Length，按分块传输发送。 */
+function httpPost(port, body, { chunked = false } = {}) {
+  return new Promise((resolve, reject) => {
+    const headers = { host: `127.0.0.1:${port}`, 'content-type': 'application/json', connection: 'close' };
+    if (!chunked) headers['content-length'] = String(Buffer.byteLength(body, 'utf8'));
+    const req = http.request({
+      host: '127.0.0.1',
+      port,
+      path: '/api/deepseek-usage-extended/token',
+      method: 'POST',
+      headers,
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolve({ status: res.statusCode, body: text === '' ? undefined : JSON.parse(text) });
+      });
+    });
+    req.on('error', reject);
+    if (chunked) {
+      const bytes = Buffer.from(body, 'utf8');
+      const half = Math.ceil(bytes.length / 2);
+      req.write(bytes.subarray(0, half));
+      req.end(bytes.subarray(half));
+    } else {
+      req.end(body);
+    }
+  });
+}
+
+test('/token：真实 Node HTTP 请求——分块小正文保存成功，超限（含分块）413', async () => {
+  const stored = {};
+  const { ctx, routes } = makeCtx({ provider: 'anthropic', refs: {} });
+  ctx.credentials.set = async (ref, value) => { stored[ref.name] = value; };
+  ctx.credentials.unset = async (ref) => { delete stored[ref.name]; };
+  apply(ctx);
+
+  await withTokenServer(routes, async (port) => {
+    // 分块传输的小正文：issue #7 里被误判成 413 的正是这类请求。
+    const written = await httpPost(port, JSON.stringify({ provider: 'anthropic', token: 'sk-ant-oat01-real' }), { chunked: true });
+    assert.equal(written.status, 200);
+    assert.equal(written.body.configured, true);
+    assert.equal(stored.DSH_USAGE_CLAUDE_OAUTH_TOKEN, 'sk-ant-oat01-real');
+
+    const tooBig = tokenBodyOfSize(8 * 1024 + 1);
+    const declared = await httpPost(port, tooBig);
+    assert.equal(declared.status, 413, 'Content-Length 声明的超限正文应返回 413');
+    assert.equal(declared.body.error, 'payload');
+
+    const chunked = await httpPost(port, tooBig, { chunked: true });
+    assert.equal(chunked.status, 413, '分块传输的超限正文也要按实际字节拒绝');
+
+    const badJson = await httpPost(port, '{provider:');
+    assert.equal(badJson.status, 400);
+    assert.equal(stored.DSH_USAGE_CLAUDE_OAUTH_TOKEN, 'sk-ant-oat01-real', '失败请求不得改动凭据');
+  });
+});
+
 test('上游异常不会把异常原文送到浏览器（多提供商路径）', async () => {
   resetFetch();
   fetchRoutes = {
@@ -987,6 +1216,106 @@ test('用户映射：第三方 provider 路由按映射的账户口径查询', a
     upstreamCalls.some((url) => url.includes('opencode.ai/zen/go/v1/usage')),
     '应查询映射后的账户端点',
   );
+});
+
+/** GLM Coding Plan 的 quota 响应（BigModel / Z.ai 同一份结构）。 */
+const ZAI_QUOTA = (limits, level = 'lite') => JSON.stringify({
+  code: 200,
+  msg: '操作成功',
+  success: true,
+  data: { level, limits },
+});
+
+test('Z.ai 国内 Coding Plan 路由：读套餐额度窗口，头是裸 Key，不再读按量余额', async () => {
+  resetFetch();
+  const seen = [];
+  fetchRoutes = {
+    '/api/monitor/usage/quota/limit': (url, init) => {
+      seen.push({ url: String(url), headers: init.headers });
+      return new Response(ZAI_QUOTA([
+        { type: 'TOKENS_LIMIT', unit: 3, number: 5, percentage: 1, nextResetTime: 1778753640304 },
+        { type: 'TIME_LIMIT', unit: 5, number: 1, usage: 100, currentValue: 4, remaining: 96, percentage: 4, nextResetTime: 1781345721976 },
+      ]), { status: 200, headers: { 'content-type': 'application/json' } });
+    },
+    // 旧口径（按量余额）：这次请求不该碰它。
+    '/api/biz/account/query-customer-account-report': new Response(JSON.stringify({ success: true, data: { balance: 42.5 } }), {
+      status: 200, headers: { 'content-type': 'application/json' },
+    }),
+  };
+  const { ctx, routes } = makeCtx({
+    provider: 'zai-coding-cn',
+    model: 'glm-5.4',
+    refs: { ZAI_CODING_CN_API_KEY: 'id.secret' },
+  });
+  apply(ctx);
+  const res = await call(routes.get('/api/deepseek-usage-extended'), makeReq({ host: '127.0.0.1:64452' }));
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.provider, {
+    id: 'zai-coding-cn', displayName: 'Z.ai Coding Plan (CN)', kind: 'usage', reason: null, via: 'exact',
+  });
+  assert.equal(res.body.balance.total, null, '订阅制没有余额');
+  assert.equal(res.body.usage.plan, 'GLM Coding Lite');
+  assert.deepEqual(res.body.usage.windows, [
+    { key: '5h', percent: 1, resetsAt: 1778753640304 },
+    { key: 'mcp', percent: 4, resetsAt: 1781345721976 },
+  ]);
+  assert.deepEqual(res.body.errors, []);
+  assert.equal(res.body.pricing.known, false, '订阅制没有 token 单价');
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].url, 'https://open.bigmodel.cn/api/monitor/usage/quota/limit');
+  assert.equal(seen[0].headers.Authorization, 'id.secret', '与 ZCode 一致：发裸 Key');
+  assert.equal(seen[0].headers['x-api-key'], undefined);
+  assert.equal(
+    upstreamCalls.some((url) => url.includes('query-customer-account-report')),
+    false,
+    '内置路由优先，不该再打按量余额接口',
+  );
+});
+
+test('Z.ai 国内 Coding Plan 路由：旧配置里指向 zai 余额的映射不再生效', async () => {
+  resetFetch();
+  fetchRoutes = { '/api/monitor/usage/quota/limit': new Response(ZAI_QUOTA([{ type: 'TOKENS_LIMIT', unit: 3, number: 5, percentage: 9 }]), {
+    status: 200, headers: { 'content-type': 'application/json' },
+  }) };
+  const { ctx, routes } = makeCtx({
+    provider: 'zai-coding-cn',
+    model: 'glm-5.4',
+    refs: { ZAI_CODING_CN_API_KEY: 'id.secret-legacy' },
+  });
+  apply(ctx, { providerAliases: [{ provider: 'zai-coding-cn', capability: 'zai', refs: [] }] });
+  const res = await call(routes.get('/api/deepseek-usage-extended'), makeReq({ host: '127.0.0.1:64452' }));
+  assert.equal(res.body.provider.via, 'exact');
+  assert.equal(res.body.provider.kind, 'usage');
+  assert.deepEqual(res.body.usage.windows.map((w) => w.key), ['5h']);
+  assert.deepEqual(res.body.errors, []);
+});
+
+test('Z.ai Coding Plan：没套餐与没配 Key 各给对应的文案', async () => {
+  resetFetch();
+  // 两次请求（中/英）都要读到响应体：桩每次给一个新的 Response，不能复用同一个。
+  const noPlanBody = () => JSON.stringify({ code: 400, msg: '当前用户不存在 Coding Plan', success: false });
+  fetchRoutes = {
+    'open.bigmodel.cn': () => new Response(noPlanBody(), { status: 200, headers: { 'content-type': 'application/json' } }),
+    'bigmodel.cn/api/monitor': () => new Response(noPlanBody(), { status: 200, headers: { 'content-type': 'application/json' } }),
+  };
+  const noPlan = makeCtx({ provider: 'zai-coding-cn', model: 'glm-5.4', refs: { ZAI_CODING_CN_API_KEY: 'id.secret-noplan' } });
+  apply(noPlan.ctx);
+  const res = await call(noPlan.routes.get('/api/deepseek-usage-extended'), makeReq({ host: '127.0.0.1:64452' }));
+  assert.equal(res.body.provider.kind, 'usage');
+  assert.equal(res.body.usage, null);
+  assert.deepEqual(res.body.errors, ['当前 API Key 没有有效的 Coding Plan']);
+
+  // 英文界面。
+  const en = await call(noPlan.routes.get('/api/deepseek-usage-extended'), makeReq({ host: '127.0.0.1:64452' }, '/api/deepseek-usage-extended?lang=en'));
+  assert.deepEqual(en.body.errors, ['This API key has no active Coding Plan']);
+  assert.equal(upstreamCalls.length, 2, '中英各请求一次，noPlan 不触发 fallback');
+
+  resetFetch();
+  const noKey = makeCtx({ provider: 'zai-coding-cn', model: 'glm-5.4', refs: {} });
+  apply(noKey.ctx);
+  const missing = await call(noKey.routes.get('/api/deepseek-usage-extended'), makeReq({ host: '127.0.0.1:64452' }));
+  assert.deepEqual(missing.body.errors, ['未配置 ZAI_CODING_CN_API_KEY']);
+  assert.equal(upstreamCalls.length, 0, '没有 Key 不该打上游');
 });
 
 test('没有映射时第三方 provider 仍显示不支持，不猜端点', async () => {

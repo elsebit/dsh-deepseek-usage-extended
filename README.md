@@ -1,6 +1,6 @@
 # DeepSeek Usage Extended
 
-A personal-use fork of [dougen/dsh-deepseek-usage](https://github.com/dougen/dsh-deepseek-usage) with additional IKunCode account balance support and a provider name above the account reading. Upstream provider readers, model price snapshots and subscription usage features are preserved. This is not a generic adapter for every API gateway.
+An independent fork of [dougen/dsh-deepseek-usage](https://github.com/dougen/dsh-deepseek-usage), synchronized through [upstream v0.23.0](https://github.com/dougen/dsh-deepseek-usage/releases/tag/v0.23.0). It adds IKunCode account balance support, relay price display and a provider name above the account reading. Upstream provider readers, model price snapshots and subscription usage features are preserved. This is not a generic adapter for every API gateway.
 
 ## Install
 
@@ -13,6 +13,14 @@ dsh plugin --profile web add https://github.com/elsebit/dsh-deepseek-usage-exten
 The package is `@elsebit/dsh-deepseek-usage-extended`. It is distributed through GitHub Releases, not currently npm. Do not install the upstream npm package expecting the extension. Desktop users should use their application's active profile. Follow the host's refresh/restart instructions and do not force incompatible versions.
 
 The extension has separate HTTP routes, configuration IDs and sidebar slots. It does not overwrite upstream settings. Disable the original usage plugin if you want only one usage card. Existing provider mappings are not migrated automatically. The inherited OAuth credential references are shared: changing or clearing a subscription token in either plugin affects the other.
+
+## DSH compatibility
+
+Version `0.24.0` adds support for DSH `0.3.x` from `0.3.0-rc.1` onward. Its peer ranges also retain the declared support for DSH `0.2.x` from `0.2.0-rc.1` and DSH `0.1.x` from `0.1.0-rc.6`.
+
+Upstream releases before `v0.23.0` declare peer ranges that stop at DSH `0.2.x`, and their local HTTP routes do not explicitly declare `auth: "anonymous"`. A newer DSH host can therefore skip those versions as incompatible or reject their usage requests. If a DSH upgrade breaks the usage card, install this fork's `0.24.0` or later through the plugin manager and refresh the existing page.
+
+This release merges upstream `v0.23.0`. Inherited additions include MiMo pay-as-you-go balance and Token Plan usage, Z.ai GLM Coding Plan quota windows, streamed `/token` request-body handling with the 8 KiB limit, and credential and subscription-gauge fixes. This fork's Google pricing, IKunCode reader, relay price display and separate route/configuration/slot namespace remain intact.
 
 ## IKunCode configuration
 

@@ -1,6 +1,6 @@
 {
   "name": "@elsebit/dsh-deepseek-usage-extended",
-  "version": "0.21.0",
+  "version": "0.24.0",
   "description": "A DeepSeek Harness sidebar plugin: the active provider's account balance or subscription usage (DeepSeek, Moonshot/Kimi, GLM, OpenRouter, Kimi Coding, OpenCode, MiniMax, plus Claude Code and Codex OAuth tokens), provider-id mappings for third-party provider plugins, OAuth token fields for Claude Code and Codex, and per-token unit prices for models whose provider has a built-in price snapshot — including DeepSeek's peak/off-peak schedule — in a Chinese/English UI.",
   "type": "module",
   "main": "lib/index.js",
@@ -21,6 +21,7 @@
     "locale",
     "icon.svg",
     "cordis.patch.yml",
+    "LICENSE",
     "README.md",
     "NOTICE.md",
     "README.zh.md",
@@ -43,8 +44,8 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-credentials": "^0.1.0-rc.6 || ^0.2.0-rc.1 || ^0.2.1-rc.2",
-    "@deepseek-ai/dsh-host-webserver": "^0.1.0-rc.6 || ^0.2.0-rc.1 || ^0.2.1-rc.2",
+    "@deepseek-ai/dsh-credentials": "^0.1.0-rc.6 || ^0.2.0-rc.1 || ^0.2.1-rc.2 || ^0.3.0-rc.1",
+    "@deepseek-ai/dsh-host-webserver": "^0.1.0-rc.6 || ^0.2.0-rc.1 || ^0.2.1-rc.2 || ^0.3.0-rc.1",
     "@deepseek-ai/schemastery": "^3.18.0"
   },
   "keywords": [
