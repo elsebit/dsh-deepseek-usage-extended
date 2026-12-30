@@ -1,6 +1,6 @@
 # DeepSeek Usage Extended
 
-An independent fork of [dougen/dsh-deepseek-usage](https://github.com/dougen/dsh-deepseek-usage), synchronized through [upstream v0.23.0](https://github.com/dougen/dsh-deepseek-usage/releases/tag/v0.23.0). It adds IKunCode account balance support, relay price display and a provider name above the account reading. Upstream provider readers, model price snapshots and subscription usage features are preserved. This is not a generic adapter for every API gateway.
+An independent fork of [dougen/dsh-deepseek-usage](https://github.com/dougen/dsh-deepseek-usage), synchronized through [upstream v0.25.0](https://github.com/dougen/dsh-deepseek-usage/releases/tag/v0.25.0). It adds IKunCode account balance support, relay price display and a provider name above the account reading. Upstream provider readers, model price snapshots and subscription usage features are preserved. This is not a generic adapter for every API gateway.
 
 ## Install
 
@@ -12,15 +12,32 @@ dsh plugin --profile web add https://github.com/elsebit/dsh-deepseek-usage-exten
 
 The package is `@elsebit/dsh-deepseek-usage-extended`. It is distributed through GitHub Releases, not currently npm. Do not install the upstream npm package expecting the extension. Desktop users should use their application's active profile. Follow the host's refresh/restart instructions and do not force incompatible versions.
 
-The extension has separate HTTP routes, configuration IDs and sidebar slots. It does not overwrite upstream settings. Disable the original usage plugin if you want only one usage card. Existing provider mappings are not migrated automatically. The inherited OAuth credential references are shared: changing or clearing a subscription token in either plugin affects the other.
+The extension has separate HTTP routes, configuration IDs and sidebar slots. It does not overwrite upstream settings. Disable the original usage plugin if you want only one usage card. Existing provider mappings are not migrated automatically. The inherited OAuth credential references are shared: changing or clearing a subscription credential in either plugin affects the other.
 
 ## DSH compatibility
 
-Version `0.24.0` adds support for DSH `0.3.x` from `0.3.0-rc.1` onward. Its peer ranges also retain the declared support for DSH `0.2.x` from `0.2.0-rc.1` and DSH `0.1.x` from `0.1.0-rc.6`.
+Version `0.26.0` adds support for DSH `0.4.x` from `0.4.0-rc.1` onward while retaining DSH `0.3.x` support from `0.3.0-rc.1` onward. Its peer ranges also retain the declared support for DSH `0.2.x` from `0.2.0-rc.1` and DSH `0.1.x` from `0.1.0-rc.6`.
 
-Upstream releases before `v0.23.0` declare peer ranges that stop at DSH `0.2.x`, and their local HTTP routes do not explicitly declare `auth: "anonymous"`. A newer DSH host can therefore skip those versions as incompatible or reject their usage requests. If a DSH upgrade breaks the usage card, install this fork's `0.24.0` or later through the plugin manager and refresh the existing page.
+| DSH version | This fork's plugin version to install |
+| --- | --- |
+| `0.4.x` (from `0.4.0-rc.1` on) | `0.26.0` or later |
+| `0.3.x` (from `0.3.0-rc.1` on) | `0.24.0` or later |
+| `0.2.x` (from `0.2.0-rc.1` on) | `0.24.0` or later (declared peer range) |
+| `0.1.x` (from `0.1.0-rc.6` on) | `0.24.0` or later (declared peer range) |
 
-This release merges upstream `v0.23.0`. Inherited additions include MiMo pay-as-you-go balance and Token Plan usage, Z.ai GLM Coding Plan quota windows, streamed `/token` request-body handling with the 8 KiB limit, and credential and subscription-gauge fixes. This fork's Google pricing, IKunCode reader, relay price display and separate route/configuration/slot namespace remain intact.
+Upstream releases before `v0.23.0` declare peer ranges that stop at DSH `0.2.x`, and their local HTTP routes do not explicitly declare `auth: "anonymous"`. A newer DSH host can therefore skip those versions as incompatible or reject their usage requests. If a DSH upgrade breaks the usage card, install this fork's `0.26.0` or later through the plugin manager and refresh the existing page.
+
+This release merges upstream `v0.25.0`. Inherited additions include per-provider OAuth usage proxy configuration, optional reuse of `dsh-codex-subscription` account credentials and proxies, and DSH `0.4` settings navigation compatibility. Earlier inherited additions include MiMo pay-as-you-go balance and Token Plan usage, Z.ai GLM Coding Plan quota windows, streamed `/token` request-body handling with the 8 KiB limit, and credential and subscription-gauge fixes. This fork's Google pricing, IKunCode reader, relay price display and separate route/configuration/slot namespace remain intact.
+
+## OAuth usage queries
+
+API keys cannot read Claude Code or OpenAI Codex subscriptions; they use an OAuth credential instead. Manual token fields are no longer shown in the settings page. Claude Code reads `DSH_USAGE_CLAUDE_OAUTH_TOKEN` from DSH's credential service. With `dsh-codex-subscription` installed and signed in, OpenAI Codex reuses the active account's OAuth token and ChatGPT Account ID instead.
+
+To route only one subscription's queries through a specific proxy, fill in and save the **proxy URL** (`http://` or `https://`, optionally with `user:pass@`) in that provider's proxy card under **Settings → DeepSeek Usage**. Once set, that provider's OAuth usage queries — including Claude's fallback request that reads rate-limit headers after a 403 — always use this proxy. An invalid or unreachable proxy produces an error and never falls back to a direct connection or DSH's global proxy. The proxy URL is stored in the local credential service; the UI and API only return a masked address.
+
+Leave the field blank to follow DSH's global proxy: the DSH host process (including Desktop) reads `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` and `NO_PROXY` (lowercase takes precedence) at startup from its launch environment and `$DSH_HOME/.env`. Windows system proxy settings alone do not apply to the host's `fetch`; enter the proxy URL in this plugin when its queries should use that proxy.
+
+When no token or proxy is filled in here for OpenAI Codex, the plugin reuses the active account's login token and per-account proxy from a locally installed `dsh-codex-subscription`. Its proxy is only reused when the accounts can be matched (same access token or ChatGPT Account ID); unreadable state or corrupt proxy configuration never guesses an egress. Credentials and proxies saved in this plugin's credential references always take precedence.
 
 ## IKunCode configuration
 
